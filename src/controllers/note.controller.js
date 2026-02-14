@@ -52,7 +52,6 @@ async function createNote(req, res) {
         })
     }
 }
-
 async function getNotes(req, res) {
     try {
         const { folder, archived, recent } = req.query;
@@ -74,7 +73,7 @@ async function getNotes(req, res) {
             filter.isArchived = true;
         }
         else {
-            filter.isArchived = true;
+            filter.isArchived = false;
         }
 
         if (folder) {
@@ -99,7 +98,6 @@ async function getNotes(req, res) {
         })
     }
 }
-
 async function deleteNote(req, res) {
     try {
         const noteId = req.params.id
@@ -121,7 +119,7 @@ async function deleteNote(req, res) {
         note.isDeleted = true;
         await note.save();
 
-        return res.status(400).json({
+        return res.status(200).json({
             message: "Note moved to trash"
         });
 
@@ -130,8 +128,11 @@ async function deleteNote(req, res) {
     }
 
 }
-
-async function isArcheive(req, res) {
+async function updateNote(req, res) {
+    const noteId = req.params.id;
+    
+}
+async function toggleArcheive(req, res) {
     try {
         const noteId = req.params.id;
         if (!mongoose.Types.ObjectId.isValid(noteId)) {
@@ -188,6 +189,20 @@ async function restoreNote(req, res) {
                 message: "Note not found"
             })
         }
+
+        if (note.folderId) {
+            const folder = await Folder.findOne({
+                _id: note.folderId,
+                userId: req.user.id
+            });
+
+            if (!folder || folder.isDeleted) {
+                return res.status(400).json({
+                    message: "Cannot restore note because its folder is deleted"
+                });
+            }
+        }
+
         note.isDeleted = false;
         await note.save();
 
@@ -216,5 +231,73 @@ async function getTrashNotes(req, res) {
         });
     }
 }
+async function restoreSelectedNotes(req, res) {
+    try {
+        const { noteIds } = req.body;
+        if (!Array.isArray(noteIds) || noteIds.length === 0) {
+            return res.status(400).json({
+                message: "noteId arry is required"
+            });
+        }
+        noteIds.forEach(id => {
+            if (!mongoose.Types.ObjectId.isValid(id)) {
+                return res.status(400).json({
+                    message: `Invalid note ID: ${id}`
+                });
+            }
+        });
 
-module.exports = { createNote, getNotes, deleteNote, isArcheive, restoreNote };
+        const noteToRestore = await Note.find({
+            _id: { $in: noteIds },
+            userId: req.user.id,
+            isDeleted: true
+        })
+        if (noteToRestore.length === 0) {
+            return res.status(404).json({
+                message: "No deleted notes found to restore"
+            })
+        }
+
+        const folderIds = noteToRestore
+            .map(note => note.folderId)
+            .filter(id => id !== null)
+
+        const folders = await Folder.find({
+            _id: { $in: folderIds },
+            userId: req.user.id
+        })
+
+        const deletedfolders = folders
+            .filter(folder => folder.isDeleted)
+            .map(folder => folder._id.toString())
+
+        if (deletedfolders.length > 0) {
+            return res.status(400).json({
+                message: "Some notes belong to deleted folders. Restore folder first."
+            })
+        }
+
+        const validIds = noteToRestore.map(note => note._id);
+
+        const result = await Note.updateMany(
+            {
+                _id: { $in: validIds }
+            },
+            {
+                isDeleted: false
+            }
+        );
+        return res.status(200).json({
+            message: "Bulk restore completed",
+            requestedCount: noteIds.length,
+            restoredCount: result.modifiedCount,
+            ignoredCount: noteIds.length - result.modifiedCount
+        });
+    } catch (error) {
+        return res.status(500).json({
+            message: error.message
+        })
+    }
+
+}
+module.exports = { createNote, getNotes, deleteNote, updateNote, toggleArcheive, restoreNote, getTrashNotes, restoreSelectedNotes };
