@@ -54,7 +54,7 @@ async function createNote(req, res) {
 }
 async function getNotes(req, res) {
     try {
-        const { folder, archived, recent } = req.query;
+        const { folder, archived, recent, search, page, limit } = req.query;
         const filter = {
             userId: req.user.id,
             isDeleted: false
@@ -68,13 +68,7 @@ async function getNotes(req, res) {
                 notes
             })
         }
-
-        if (archived === "true") {
-            filter.isArchived = true;
-        }
-        else {
-            filter.isArchived = false;
-        }
+        filter.isArchived = archived === "true";
 
         if (folder) {
             if (!mongoose.Types.ObjectId.isValid(folder)) {
@@ -86,12 +80,30 @@ async function getNotes(req, res) {
             filter.folderId = folder;
         }
 
-        const notes = await Note.find(filter)
-            .sort({ updatedAt: -1 });
-        return res.status(200).json({
-            notes
-        })
+        if (search && search.trim() !== "") {
+            filter.$or = [
+                { title: { $regex: search.trim(), $options: "i" } },
+                { content: { $regex: search.trim(), $options: "i" } }
+            ];
 
+            const pageNumber = Number(page) || 1;
+            const limitNumber = Number(limit) || 10;
+            const skip = (pageNumber - 1) * limitNumber;
+
+            const notes = await Note.find(filter)
+                .sort({ updatedAt: -1 })
+                .skip(skip)
+                .limit(limitNumber);
+
+            const total = await Note.countDocuments(filter);
+
+            return res.status(200).json({
+                notes,
+                total,
+                page: pageNumber,
+                totalPages: Math.ceil(total / limitNumber)
+            });
+        }
     } catch (error) {
         return res.status(500).json({
             message: error.message
@@ -129,8 +141,41 @@ async function deleteNote(req, res) {
 
 }
 async function updateNote(req, res) {
-    const noteId = req.params.id;
-    
+    try {
+        const noteId = req.params.id;
+        const { title, content, color, folderId } = req.body;
+        if (!mongoose.Types.ObjectId.isValid(noteId))
+            return res.status(400).json({
+                message: "noteId is Invalid"
+            })
+
+        const note = await Note.findOne({
+            _id: noteId,
+            userId: req.user.id,
+            isDeleted: false
+        })
+
+        if (!note) {
+            return res.status(404).json({
+                message: "Note not found"
+            })
+        }
+
+        if (title) note.title = title.trim();
+        if (content !== undefined) note.content = content.trim();
+        if (color) note.color = color;
+
+        await note.save();
+
+        return res.status(200).json({
+            message: "Note updated",
+            note
+        });
+    } catch (error) {
+        return res.status(500).json({
+            message: error.message
+        });
+    }
 }
 async function toggleArcheive(req, res) {
     try {
